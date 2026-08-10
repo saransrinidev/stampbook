@@ -1,0 +1,97 @@
+▲ Next.js 16.3.0 (Turbopack)
+- Local:         http://localhost:3113
+- Network:       http://192.168.1.3:3113
+- Environments: .env.local
+✓ Ready in 729ms
+✓ Running next.config.ts took 58ms
+- Experiments (use with caution):
+  · serverActions
+
+ GET / 307 in 548ms (next.js: 301ms, application-code: 246ms)
+ GET /dashboard 200 in 1034ms (next.js: 101ms, application-code: 933ms)
+[browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+[browser] Uncaught Error: Hydration failed because the server rendered text didn't match the client. As a result this tree will be regenerated on the client. This can happen if a SSR-ed Client Component used:
+
+- A server/client branch `if (typeof window !== 'undefined')`.
+- Variable input such as `Date.now()` or `Math.random()` which changes each time it's called.
+- Date formatting in a user's locale which doesn't match the server.
+- External changing data without sending a snapshot of it along with the HTML.
+- Invalid HTML tag nesting.
+
+It can also happen if the client has a browser extension installed which messes with the HTML before React loaded.
+
+https://react.dev/link/hydration-mismatch
+
+  ...
+    <ErrorBoundary errorComponent={undefined} errorStyles={undefined} errorScripts={undefined}>
+      <LoadingBoundary name="/" loading={null}>
+        <HTTPAccessFallbackBoundary notFound={{...}} forbidden={undefined} unauthorized={undefined}>
+          <HTTPAccessFallbackErrorBoundary pathname="/dashboard" notFound={{...}} forbidden={undefined} ...>
+            <RedirectBoundary>
+              <RedirectErrorBoundary router={{...}}>
+                <InnerLayoutRouter url="/dashboard" tree={[...]} params={{}} cacheNode={{rsc:{...}, ...}} ...>
+                  <SegmentViewNode type="layout" pagePath="(admin)/la...">
+                    <SegmentTrieNode>
+                    <script>
+                    <AdminLayout>
+                      <div className="flex min-h...">
+                        <aside className="flex w-60 ...">
+                          <div>
+                          <nav>
+                          <div className="flex flex-...">
+                            <ThemeToggle>
+                              <button
+                                type="button"
+                                onClick={function onClick}
+                                className="rounded-md px-3 py-2 text-sm font-medium text-zinc-600 transition-colors ho..."
+                                aria-label="Toggle dark mode"
+                              >
++                               ☀ Light
+-                               🌙 Dark
+                            ...
+                        ...
+                ...
+
+    at button (unknown)
+    at ThemeToggle (components/theme-toggle.tsx:24:5)
+    at AdminLayout (app\(admin)\layout.tsx:42:11)
+  22 |
+  23 |   return (
+> 24 |     <button
+     |     ^
+  25 |       type="button"
+  26 |       onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+  27 |       className="rounded-md px-3 py-2 text-sm font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+[browser] ObjectMultiplex - orphaned data for stream "metamask-multichain-provider" (moz-extension://0002c21c-2285-4be2-8fd6-79790fb7ff7c/scripts/inpage.js;:1:28380)
+[browser] ObjectMultiplex - orphaned data for stream "metamask-multichain-provider" (moz-extension://0002c21c-2285-4be2-8fd6-79790fb7ff7c/scripts/inpage.js;:1:28380)
+[browser] ObjectMultiplex - orphaned data for stream "metamask-multichain-provider" (moz-extension://0002c21c-2285-4be2-8fd6-79790fb7ff7c/scripts/inpage.js;:1:28380)
+[browser] ObjectMultiplex - orphaned data for stream "metamask-multichain-provider" (moz-extension://0002c21c-2285-4be2-8fd6-79790fb7ff7c/scripts/inpage.js;:1:28380)
+ GET /users 200 in 337ms (next.js: 25ms, application-code: 311ms)
+ GET /stamp-images 200 in 482ms (next.js: 26ms, application-code: 456ms)
+ POST /stamp-images 200 in 3.2s (next.js: 23ms, application-code: 3.2s)
+  └─ ƒ uploadStampImage(undefined, {}) in 2863ms app/actions.ts
+ GET /stamp-images 200 in 390ms (next.js: 6ms, application-code: 385ms)
+[browser] ObjectMultiplex - orphaned data for stream "metamask-multichain-provider" (moz-extension://0002c21c-2285-4be2-8fd6-79790fb7ff7c/scripts/inpage.js;:1:28380)
+[browser] ObjectMultiplex - orphaned data for stream "metamask-multichain-provider" (moz-extension://0002c21c-2285-4be2-8fd6-79790fb7ff7c/scripts/inpage.js;:1:28380)
+[browser] ObjectMultiplex - orphaned data for stream "metamask-multichain-provider" (moz-extension://0002c21c-2285-4be2-8fd6-79790fb7ff7c/scripts/inpage.js;:1:28380)
+[browser] ObjectMultiplex - orphaned data for stream "metamask-multichain-provider" (moz-extension://0002c21c-2285-4be2-8fd6-79790fb7ff7c/scripts/inpage.js;:1:28380)
+ GET /stamp-images 200 in 410ms (next.js: 5ms, application-code: 405ms)
+[browser] ObjectMultiplex - orphaned data for stream "metamask-multichain-provider" (moz-extension://0002c21c-2285-4be2-8fd6-79790fb7ff7c/scripts/inpage.js;:1:28380)
+[browser] ObjectMultiplex - orphaned data for stream "metamask-multichain-provider" (moz-extension://0002c21c-2285-4be2-8fd6-79790fb7ff7c/scripts/inpage.js;:1:28380)
+[browser] ObjectMultiplex - orphaned data for stream "metamask-multichain-provider" (moz-extension://0002c21c-2285-4be2-8fd6-79790fb7ff7c/scripts/inpage.js;:1:28380)
+[browser] ObjectMultiplex - orphaned data for stream "metamask-multichain-provider" (moz-extension://0002c21c-2285-4be2-8fd6-79790fb7ff7c/scripts/inpage.js;:1:28380)
+ GET /stamps 200 in 498ms (next.js: 38ms, application-code: 460ms)
+ POST /stamps 200 in 625ms (next.js: 7ms, application-code: 618ms)
+  └─ ƒ deleteStamp({}) in 204ms app/actions.ts
+ GET /stamps 200 in 501ms (next.js: 10ms, application-code: 491ms)
+[browser] ObjectMultiplex - orphaned data for stream "metamask-multichain-provider" (moz-extension://0002c21c-2285-4be2-8fd6-79790fb7ff7c/scripts/inpage.js;:1:28380)
+[browser] ObjectMultiplex - orphaned data for stream "metamask-multichain-provider" (moz-extension://0002c21c-2285-4be2-8fd6-79790fb7ff7c/scripts/inpage.js;:1:28380)
+[browser] ObjectMultiplex - orphaned data for stream "metamask-multichain-provider" (moz-extension://0002c21c-2285-4be2-8fd6-79790fb7ff7c/scripts/inpage.js;:1:28380)
+[browser] ObjectMultiplex - orphaned data for stream "metamask-multichain-provider" (moz-extension://0002c21c-2285-4be2-8fd6-79790fb7ff7c/scripts/inpage.js;:1:28380)
+ GET /stamp-images 200 in 210ms (next.js: 6ms, application-code: 204ms)
+ GET /stamp-images 200 in 369ms (next.js: 6ms, application-code: 363ms)
+[browser] ObjectMultiplex - orphaned data for stream "metamask-multichain-provider" (moz-extension://0002c21c-2285-4be2-8fd6-79790fb7ff7c/scripts/inpage.js;:1:28380)
+[browser] ObjectMultiplex - orphaned data for stream "metamask-multichain-provider" (moz-extension://0002c21c-2285-4be2-8fd6-79790fb7ff7c/scripts/inpage.js;:1:28380)
+[browser] ObjectMultiplex - orphaned data for stream "metamask-multichain-provider" (moz-extension://0002c21c-2285-4be2-8fd6-79790fb7ff7c/scripts/inpage.js;:1:28380)
+[browser] ObjectMultiplex - orphaned data for stream "metamask-multichain-provider" (moz-extension://0002c21c-2285-4be2-8fd6-79790fb7ff7c/scripts/inpage.js;:1:28380)
+[?25h

@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../controllers/stamp_controller.dart';
@@ -725,6 +728,9 @@ class _StampsPageState extends State<_StampsPage> {
   final _searchController = TextEditingController();
   _StampSort _sort = _StampSort.newest;
   _StampFilter _filter = _StampFilter.all;
+  String _probeResult = '';
+  String? _probeUrl;
+  Uint8List? _probeBytes;
 
   StampController get controller => widget.controller;
   bool get isDark => widget.isDark;
@@ -733,6 +739,33 @@ class _StampsPageState extends State<_StampsPage> {
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  Future<void> _runProbe(String url) async {
+    if (_probeResult.isNotEmpty && _probeUrl == url) return;
+    _probeUrl = url;
+    setState(() => _probeResult = 'probing...');
+    try {
+      final client = HttpClient();
+      try {
+        final req = await client.getUrl(Uri.parse(url));
+        final res = await req.close();
+        final data = <int>[];
+        await for (final chunk in res) {
+          data.addAll(chunk);
+        }
+        final status = res.statusCode;
+        final ct = res.headers.contentType?.mimeType ?? '?';
+        setState(() {
+          _probeResult = 'HTTP $status $ct ${data.length} bytes';
+          _probeBytes = Uint8List.fromList(data);
+        });
+      } finally {
+        client.close();
+      }
+    } catch (e) {
+      setState(() => _probeResult = 'NETWORK ERROR: $e');
+    }
   }
 
   List<Stamp> _visibleStamps(List<Stamp> stamps) {
@@ -776,6 +809,8 @@ class _StampsPageState extends State<_StampsPage> {
       builder: (context, _) {
         final stamps = controller.stamps;
         final visible = _visibleStamps(stamps);
+        final imageError = controller.stampImageError;
+        final imageCount = controller.stampImageUrls.length;
 
         return RefreshIndicator(
           color: Palette.orange,
@@ -784,6 +819,114 @@ class _StampsPageState extends State<_StampsPage> {
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
+              if (imageError != null || imageCount == 0)
+                SliverToBoxAdapter(
+                  child: Container(
+                    margin: const EdgeInsets.fromLTRB(24, 10, 24, 0),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: cardBg,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: border),
+                    ),
+                    child: Text(
+                      imageError != null
+                          ? 'DEBUG stamp images: ERROR $imageError'
+                          : 'DEBUG stamp images: none loaded',
+                      style: TextStyle(
+                        color: Palette.orange,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+              SliverToBoxAdapter(
+                child: Container(
+                  margin: const EdgeInsets.fromLTRB(24, 10, 24, 0),
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Palette.orange.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Palette.orange, width: 1),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'DBG imgCount=$imageCount'
+                        '${stamps.isEmpty ? " (no stamps)" : " firstRegion=${stamps.first.region}"}'
+                        '${controller.imageUrlForRegion(stamps.isEmpty ? null : stamps.first.region) == null ? " URL=NULL" : " URL=OK"}',
+                        style: const TextStyle(
+                          color: Palette.orange,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      if (stamps.isNotEmpty)
+                        Builder(
+                          builder: (context) {
+                            final url = controller.imageUrlForRegion(
+                              stamps.first.region,
+                            );
+                            if (url != null) {
+                              WidgetsBinding.instance
+                                  .addPostFrameCallback((_) {
+                                _runProbe(url);
+                              });
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'DOWNLOAD: $_probeResult',
+                                    style: const TextStyle(
+                                      color: Palette.orange,
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  if (_probeBytes != null) ...[
+                                    const SizedBox(height: 6),
+                                    Container(
+                                      width: 90,
+                                      height: 90,
+                                      decoration: BoxDecoration(
+                                        border: Border.all(
+                                          color: Palette.orange,
+                                          width: 1,
+                                        ),
+                                        color: Colors.white,
+                                      ),
+                                      child: _probeBytes!.length > 100
+                                          ? Image.memory(
+                                              _probeBytes!,
+                                              fit: BoxFit.cover,
+                                              errorBuilder: (context, error,
+                                                  stack) {
+                                                return Center(
+                                                  child: Text(
+                                                    'DECODE ERR $error',
+                                                    style: const TextStyle(
+                                                      color: Palette.orange,
+                                                      fontSize: 7,
+                                                    ),
+                                                  ),
+                                                );
+                                              },
+                                            )
+                                          : const SizedBox.shrink(),
+                                    ),
+                                  ],
+                                ],
+                              );
+                            }
+                            return const SizedBox.shrink();
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              ),
               SliverPadding(
               padding: const EdgeInsets.fromLTRB(24, 18, 24, 14),
               sliver: SliverToBoxAdapter(
@@ -910,9 +1053,11 @@ class _StampsPageState extends State<_StampsPage> {
                     (context, index) {
                       final stamp = visible[index];
                       return _StampCard(
+                        controller: controller,
                         stamp: stamp,
                         index: index,
                         isDark: isDark,
+                        imageUrl: controller.imageUrlForRegion(stamp.region),
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
                             builder: (_) => StampDetailScreen(
@@ -1720,20 +1865,60 @@ class _EmptyStampsState extends StatelessWidget {
   }
 }
 
-class _StampCard extends StatelessWidget {
+class _StampCard extends StatefulWidget {
   const _StampCard({
+    required this.controller,
     required this.stamp,
     required this.index,
     required this.isDark,
     required this.onTap,
+    this.imageUrl,
   });
 
+  final StampController controller;
   final Stamp? stamp;
   final int index;
   final bool isDark;
   final VoidCallback? onTap;
+  final String? imageUrl;
+
+  @override
+  State<_StampCard> createState() => _StampCardState();
+}
+
+class _StampCardState extends State<_StampCard> {
+  StampController get controller => widget.controller;
+  Stamp? get stamp => widget.stamp;
+  int get index => widget.index;
+  bool get isDark => widget.isDark;
+  VoidCallback? get onTap => widget.onTap;
+  String? get imageUrl => widget.imageUrl;
 
   bool get isEmpty => stamp == null;
+
+  /// Artwork URL for this stamp's region, only when the card holds a real
+  /// stamp (empty placeholder cards always keep the placeholder art).
+  String? get _image => isEmpty ? null : imageUrl;
+
+  Widget _placeholderImage() {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        CustomPaint(
+          painter: _PlaceholderImagePainter(
+            color: Palette.darkText.withValues(alpha: 0.10),
+          ),
+        ),
+        Center(
+          child: Icon(
+            isEmpty ? Icons.image_outlined : Icons.public,
+            color: Palette.darkText.withValues(alpha: 0.28),
+            size: 32,
+          ),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1786,42 +1971,45 @@ class _StampCard extends StatelessWidget {
                             ),
                           ),
                           child: Stack(
-                            alignment: Alignment.center,
+                            fit: StackFit.expand,
                             children: [
-                              CustomPaint(
-                                size: Size.infinite,
-                                painter: _PlaceholderImagePainter(
-                                  color: Palette.darkText.withValues(alpha: 0.10),
-                                ),
-                              ),
-                              Icon(
-                                isEmpty ? Icons.image_outlined : Icons.public,
-                                color: Palette.darkText.withValues(alpha: 0.28),
-                                size: 32,
-                              ),
-                              Positioned(
-                                top: 8,
-                                right: 8,
-                                child: Container(
-                                  width: 30,
-                                  height: 30,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
+                              if (_image != null)
+                                _StampArtwork(
+                                  bytes: controller.stampImageBytesOf(
+                                    stamp!.region,
+                                  ),
+                                  placeholder: _placeholderImage,
+                                )
+                              else
+                                _placeholderImage(),
+                              if (!isEmpty)
+                                Positioned(
+                                  top: 8,
+                                  right: 8,
+                                  child: Container(
+                                    width: 30,
+                                    height: 30,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: index.isEven
+                                            ? Palette.orange
+                                            : Palette.darkText.withValues(
+                                                alpha: 0.35,
+                                              ),
+                                      ),
+                                    ),
+                                    child: Icon(
+                                      Icons.flight,
+                                      size: 15,
                                       color: index.isEven
                                           ? Palette.orange
-                                          : Palette.darkText.withValues(alpha: 0.35),
+                                          : Palette.darkText.withValues(
+                                              alpha: 0.35,
+                                            ),
                                     ),
                                   ),
-                                  child: Icon(
-                                    Icons.flight,
-                                    size: 15,
-                                    color: index.isEven
-                                        ? Palette.orange
-                                        : Palette.darkText.withValues(alpha: 0.35),
-                                  ),
                                 ),
-                              ),
                             ],
                           ),
                         ),
@@ -1840,6 +2028,18 @@ class _StampCard extends StatelessWidget {
                           letterSpacing: 0.4,
                         ),
                       ),
+                      if (!isEmpty)
+                        Text(
+                          'R:${(stamp!.region ?? "null")} '
+                          '${_image == null ? "NOURL" : (controller.stampImageBytesOf(stamp!.region) == null ? "NOBYTES" : "OK ${controller.stampImageBytesOf(stamp!.region)!.length}")}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Palette.orange,
+                            fontSize: 7,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                       const SizedBox(height: 3),
                       Row(
                         children: [
@@ -1980,4 +2180,22 @@ class _PlaceholderImagePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _PlaceholderImagePainter oldDelegate) =>
       oldDelegate.color != color;
+}
+
+class _StampArtwork extends StatelessWidget {
+  const _StampArtwork({required this.bytes, required this.placeholder});
+
+  final Uint8List? bytes;
+  final Widget Function() placeholder;
+
+  @override
+  Widget build(BuildContext context) {
+    if (bytes == null || bytes!.isEmpty) return placeholder();
+    return Image.memory(
+      bytes!,
+      fit: BoxFit.cover,
+      gaplessPlayback: true,
+      errorBuilder: (context, error, stack) => placeholder(),
+    );
+  }
 }

@@ -22,13 +22,48 @@ class StampController extends ChangeNotifier {
   final sb.SupabaseClient? _client;
   final CacheService _cache;
   final List<Stamp> _stamps = [];
+  final Map<String, String> _stampImageUrls = {};
+  final Map<String, Uint8List> _stampImageBytes = {};
   bool _isCapturing = false;
   String? _userId;
+  String? _stampImageError;
 
   sb.SupabaseClient get _db => _client ?? sb.Supabase.instance.client;
 
   List<Stamp> get stamps => List.unmodifiable(_stamps);
   bool get isCapturing => _isCapturing;
+
+  /// Public storage URLs for regional stamp artwork, keyed by region name
+  /// (e.g. "Maharashtra"). Loaded from the public `stamp_images` table.
+  Map<String, String> get stampImageUrls => Map.unmodifiable(_stampImageUrls);
+
+  /// Last error from loading regional stamp artwork, if any.
+  String? get stampImageError => _stampImageError;
+
+  /// Cached artwork bytes for a region, or null when not yet loaded.
+  /// The bytes are fetched eagerly by [_loadStampImages] and the controller
+  /// notifies listeners afterwards, so cards can render them synchronously.
+  Uint8List? stampImageBytesOf(String? region) =>
+      region == null ? null : _stampImageBytes[region];
+
+  /// Case-insensitive lookup of the stamp artwork URL for a region.
+  String? imageUrlForRegion(String? region) {
+    if (region == null || region.isEmpty) {
+      debugPrint('imageUrlForRegion: region is null/empty');
+      return null;
+    }
+    final exact = _stampImageUrls[region];
+    if (exact != null) return exact;
+    final normalized = region.trim().toLowerCase();
+    for (final entry in _stampImageUrls.entries) {
+      if (entry.key.trim().toLowerCase() == normalized) return entry.value;
+    }
+    debugPrint(
+      'imageUrlForRegion: NO MATCH for "$region". Map has: '
+      '${_stampImageUrls.keys.toList()}',
+    );
+    return null;
+  }
 
   Future<void> refresh() => loadForUser(_userId);
 
@@ -55,7 +90,69 @@ class StampController extends ChangeNotifier {
         ..clear()
         ..addAll(cached.map((e) => Stamp.fromMap(e)));
     }
+    await _loadStampImages();
     notifyListeners();
+  }
+
+  /// Loads the regional stamp artwork map (region → public storage URL) from
+  /// the public `stamp_images` table, then eagerly downloads and caches the
+  /// artwork bytes so cards can render them without `Image.network`. Failures
+  /// keep the previous map and clear the byte cache.
+  Future<void> _loadStampImages() async {
+    _stampImageError = null;
+    try {
+      final data = await _db.from('stamp_images').select('region, storage_path');
+      final map = <String, String>{};
+      for (final row in (data as List? ?? const [])) {
+        final entry = Map<String, dynamic>.from(row as Map);
+        final region = entry['region']?.toString();
+        final path = entry['storage_path']?.toString();
+        if (region == null || region.isEmpty || path == null || path.isEmpty) {
+          continue;
+        }
+        map[region] = _db.storage.from('stamp-images').getPublicUrl(path);
+      }
+      _stampImageUrls
+        ..clear()
+        ..addAll(map);
+      _stampImageBytes.clear();
+      debugPrint('Loaded ${map.length} regional stamp image(s): $map');
+      for (final entry in map.entries) {
+        final bytes = await _fetchBytes(entry.value);
+        if (bytes != null) {
+          _stampImageBytes[entry.key] = bytes;
+          debugPrint(
+            'Cached ${entry.key} artwork (${bytes.length} bytes)',
+          );
+        } else {
+          debugPrint('Could not fetch artwork for ${entry.key}');
+        }
+      }
+    } catch (error) {
+      _stampImageError = error.toString();
+      debugPrint('Could not load stamp images: $error');
+    }
+  }
+
+  Future<Uint8List?> _fetchBytes(String url) async {
+    try {
+      final client = HttpClient();
+      try {
+        final req = await client.getUrl(Uri.parse(url));
+        final res = await req.close();
+        if (res.statusCode != 200) return null;
+        final data = <int>[];
+        await for (final chunk in res) {
+          data.addAll(chunk);
+        }
+        return Uint8List.fromList(data);
+      } finally {
+        client.close();
+      }
+    } catch (error) {
+      debugPrint('Could not fetch bytes for $url: $error');
+      return null;
+    }
   }
 
   /// Clears every cached entry. Called when the user signs out.
