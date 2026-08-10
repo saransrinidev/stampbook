@@ -64,10 +64,10 @@ class LocationService {
     return Stamp(
       country: place.country!,
       city: place.locality?.isNotEmpty == true ? place.locality : null,
-      region: place.subAdministrativeArea?.isNotEmpty == true
-          ? place.subAdministrativeArea
-          : (place.administrativeArea?.isNotEmpty == true
-              ? place.administrativeArea
+      region: place.administrativeArea?.isNotEmpty == true
+          ? place.administrativeArea
+          : (place.subAdministrativeArea?.isNotEmpty == true
+              ? place.subAdministrativeArea
               : null),
       countryCode: place.isoCountryCode?.isNotEmpty == true
           ? place.isoCountryCode

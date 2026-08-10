@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -34,15 +33,29 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _tab = 0;
   int _pendingRequests = 0;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.controller.loadForUser(widget.userId);
     _loadPendingRequests();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      widget.controller.reloadStampImages();
+    }
   }
 
   Future<void> _loadPendingRequests() async {
@@ -88,8 +101,8 @@ class _HomeScreenState extends State<HomeScreen> {
           backgroundColor: cardBg,
           content: Text(
             result.isRevisit
-                ? 'You revisited ${stamp.country}.'
-                : '${stamp.country} added to your passport.',
+                ? 'You revisited ${stamp.locationName}.'
+                : '${stamp.locationName} added to your passport.',
             style: TextStyle(color: fg),
           ),
         ),
@@ -122,7 +135,7 @@ class _HomeScreenState extends State<HomeScreen> {
           style: TextStyle(color: Palette.orange, fontWeight: FontWeight.w800, letterSpacing: 1),
         ),
         content: Text(
-          'You already stamped ${stamp.country} today.\nTap to edit your memories.',
+          'You already stamped ${stamp.locationName} today.\nTap to edit your memories.',
           style: TextStyle(color: fg, height: 1.6),
         ),
         actions: [
@@ -728,9 +741,7 @@ class _StampsPageState extends State<_StampsPage> {
   final _searchController = TextEditingController();
   _StampSort _sort = _StampSort.newest;
   _StampFilter _filter = _StampFilter.all;
-  String _probeResult = '';
-  String? _probeUrl;
-  Uint8List? _probeBytes;
+  String? _countryFilter;
 
   StampController get controller => widget.controller;
   bool get isDark => widget.isDark;
@@ -741,31 +752,15 @@ class _StampsPageState extends State<_StampsPage> {
     super.dispose();
   }
 
-  Future<void> _runProbe(String url) async {
-    if (_probeResult.isNotEmpty && _probeUrl == url) return;
-    _probeUrl = url;
-    setState(() => _probeResult = 'probing...');
-    try {
-      final client = HttpClient();
-      try {
-        final req = await client.getUrl(Uri.parse(url));
-        final res = await req.close();
-        final data = <int>[];
-        await for (final chunk in res) {
-          data.addAll(chunk);
-        }
-        final status = res.statusCode;
-        final ct = res.headers.contentType?.mimeType ?? '?';
-        setState(() {
-          _probeResult = 'HTTP $status $ct ${data.length} bytes';
-          _probeBytes = Uint8List.fromList(data);
-        });
-      } finally {
-        client.close();
-      }
-    } catch (e) {
-      setState(() => _probeResult = 'NETWORK ERROR: $e');
-    }
+
+
+  List<String> get _distinctCountries {
+    final countries = <String>{
+      for (final s in controller.stamps)
+        if (s.country.isNotEmpty) s.country,
+    }.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return countries;
   }
 
   List<Stamp> _visibleStamps(List<Stamp> stamps) {
@@ -773,6 +768,10 @@ class _StampsPageState extends State<_StampsPage> {
     final filtered = stamps.where((s) {
       final matchesFilter = _filter == _StampFilter.all || s.threadCount > 1;
       if (!matchesFilter) return false;
+      if (_countryFilter != null &&
+          s.country.toLowerCase() != _countryFilter!.toLowerCase()) {
+        return false;
+      }
       if (query.isEmpty) return true;
       return (s.country.toLowerCase().contains(query) ||
           (s.city ?? '').toLowerCase().contains(query) ||
@@ -809,8 +808,6 @@ class _StampsPageState extends State<_StampsPage> {
       builder: (context, _) {
         final stamps = controller.stamps;
         final visible = _visibleStamps(stamps);
-        final imageError = controller.stampImageError;
-        final imageCount = controller.stampImageUrls.length;
 
         return RefreshIndicator(
           color: Palette.orange,
@@ -819,116 +816,8 @@ class _StampsPageState extends State<_StampsPage> {
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
-              if (imageError != null || imageCount == 0)
-                SliverToBoxAdapter(
-                  child: Container(
-                    margin: const EdgeInsets.fromLTRB(24, 10, 24, 0),
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: cardBg,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: border),
-                    ),
-                    child: Text(
-                      imageError != null
-                          ? 'DEBUG stamp images: ERROR $imageError'
-                          : 'DEBUG stamp images: none loaded',
-                      style: TextStyle(
-                        color: Palette.orange,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ),
-              SliverToBoxAdapter(
-                child: Container(
-                  margin: const EdgeInsets.fromLTRB(24, 10, 24, 0),
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: Palette.orange.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Palette.orange, width: 1),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'DBG imgCount=$imageCount'
-                        '${stamps.isEmpty ? " (no stamps)" : " firstRegion=${stamps.first.region}"}'
-                        '${controller.imageUrlForRegion(stamps.isEmpty ? null : stamps.first.region) == null ? " URL=NULL" : " URL=OK"}',
-                        style: const TextStyle(
-                          color: Palette.orange,
-                          fontSize: 10,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      if (stamps.isNotEmpty)
-                        Builder(
-                          builder: (context) {
-                            final url = controller.imageUrlForRegion(
-                              stamps.first.region,
-                            );
-                            if (url != null) {
-                              WidgetsBinding.instance
-                                  .addPostFrameCallback((_) {
-                                _runProbe(url);
-                              });
-                              return Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'DOWNLOAD: $_probeResult',
-                                    style: const TextStyle(
-                                      color: Palette.orange,
-                                      fontSize: 9,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  if (_probeBytes != null) ...[
-                                    const SizedBox(height: 6),
-                                    Container(
-                                      width: 90,
-                                      height: 90,
-                                      decoration: BoxDecoration(
-                                        border: Border.all(
-                                          color: Palette.orange,
-                                          width: 1,
-                                        ),
-                                        color: Colors.white,
-                                      ),
-                                      child: _probeBytes!.length > 100
-                                          ? Image.memory(
-                                              _probeBytes!,
-                                              fit: BoxFit.cover,
-                                              errorBuilder: (context, error,
-                                                  stack) {
-                                                return Center(
-                                                  child: Text(
-                                                    'DECODE ERR $error',
-                                                    style: const TextStyle(
-                                                      color: Palette.orange,
-                                                      fontSize: 7,
-                                                    ),
-                                                  ),
-                                                );
-                                              },
-                                            )
-                                          : const SizedBox.shrink(),
-                                    ),
-                                  ],
-                                ],
-                              );
-                            }
-                            return const SizedBox.shrink();
-                          },
-                        ),
-                    ],
-                  ),
-                ),
-              ),
               SliverPadding(
-              padding: const EdgeInsets.fromLTRB(24, 18, 24, 14),
+                padding: const EdgeInsets.fromLTRB(24, 18, 24, 14),
               sliver: SliverToBoxAdapter(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1001,6 +890,8 @@ class _StampsPageState extends State<_StampsPage> {
                       _ControlsRow(
                         sort: _sort,
                         filter: _filter,
+                        countryFilter: _countryFilter,
+                        countries: _distinctCountries,
                         foreground: foreground,
                         muted: muted,
                         surface: cardBg,
@@ -1008,6 +899,8 @@ class _StampsPageState extends State<_StampsPage> {
                         onSortChanged: (value) => setState(() => _sort = value),
                         onFilterChanged: (value) =>
                             setState(() => _filter = value),
+                        onCountryChanged: (value) =>
+                            setState(() => _countryFilter = value),
                       ),
                     ],
                   ],
@@ -1035,6 +928,7 @@ class _StampsPageState extends State<_StampsPage> {
                   onReset: () {
                     _searchController.clear();
                     _filter = _StampFilter.all;
+                    _countryFilter = null;
                     setState(() {});
                   },
                 ),
@@ -1047,7 +941,7 @@ class _StampsPageState extends State<_StampsPage> {
                     crossAxisCount: 2,
                     crossAxisSpacing: 12,
                     mainAxisSpacing: 14,
-                    childAspectRatio: 1,
+                    childAspectRatio: 1.0,
                   ),
                   delegate: SliverChildBuilderDelegate(
                     (context, index) {
@@ -1057,7 +951,6 @@ class _StampsPageState extends State<_StampsPage> {
                         stamp: stamp,
                         index: index,
                         isDark: isDark,
-                        imageUrl: controller.imageUrlForRegion(stamp.region),
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
                             builder: (_) => StampDetailScreen(
@@ -1533,22 +1426,28 @@ class _ControlsRow extends StatelessWidget {
   const _ControlsRow({
     required this.sort,
     required this.filter,
+    required this.countryFilter,
+    required this.countries,
     required this.foreground,
     required this.muted,
     required this.surface,
     required this.border,
     required this.onSortChanged,
     required this.onFilterChanged,
+    required this.onCountryChanged,
   });
 
   final _StampSort sort;
   final _StampFilter filter;
+  final String? countryFilter;
+  final List<String> countries;
   final Color foreground;
   final Color muted;
   final Color surface;
   final Color border;
   final ValueChanged<_StampSort> onSortChanged;
   final ValueChanged<_StampFilter> onFilterChanged;
+  final ValueChanged<String?> onCountryChanged;
 
   static const _sortLabels = <_StampSort, String>{
     _StampSort.newest: 'Newest',
@@ -1562,6 +1461,8 @@ class _ControlsRow extends StatelessWidget {
     _StampFilter.all: 'All',
     _StampFilter.revisited: 'Revisited',
   };
+
+  static const _allCountries = 'All countries';
 
   @override
   Widget build(BuildContext context) {
@@ -1592,7 +1493,7 @@ class _ControlsRow extends StatelessWidget {
             },
           ),
         ),
-        const SizedBox(width: 10),
+        const SizedBox(width: 8),
         Expanded(
           child: _ControlButton(
             icon: Icons.filter_list,
@@ -1615,6 +1516,38 @@ class _ControlsRow extends StatelessWidget {
                 ),
               );
               if (result != null) onFilterChanged(result);
+            },
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: _ControlButton(
+            icon: Icons.public,
+            label: countryFilter ?? _allCountries,
+            foreground: foreground,
+            muted: muted,
+            surface: surface,
+            border: border,
+            onTap: () async {
+              final options = <String, String>{
+                _allCountries: _allCountries,
+                for (final c in countries) c: c,
+              };
+              final result = await showModalBottomSheet<String>(
+                context: context,
+                backgroundColor: surface,
+                builder: (sheetContext) => _OptionSheet<String>(
+                  title: 'COUNTRY',
+                  options: options,
+                  selected: countryFilter ?? _allCountries,
+                  foreground: foreground,
+                  muted: muted,
+                  border: border,
+                ),
+              );
+              if (result != null) {
+                onCountryChanged(result == _allCountries ? null : result);
+              }
             },
           ),
         ),
@@ -1660,6 +1593,8 @@ class _ControlButton extends StatelessWidget {
             const SizedBox(width: 8),
             Text(
               label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: foreground,
                 fontSize: 12,
@@ -1872,7 +1807,6 @@ class _StampCard extends StatefulWidget {
     required this.index,
     required this.isDark,
     required this.onTap,
-    this.imageUrl,
   });
 
   final StampController controller;
@@ -1880,7 +1814,6 @@ class _StampCard extends StatefulWidget {
   final int index;
   final bool isDark;
   final VoidCallback? onTap;
-  final String? imageUrl;
 
   @override
   State<_StampCard> createState() => _StampCardState();
@@ -1892,13 +1825,8 @@ class _StampCardState extends State<_StampCard> {
   int get index => widget.index;
   bool get isDark => widget.isDark;
   VoidCallback? get onTap => widget.onTap;
-  String? get imageUrl => widget.imageUrl;
 
   bool get isEmpty => stamp == null;
-
-  /// Artwork URL for this stamp's region, only when the card holds a real
-  /// stamp (empty placeholder cards always keep the placeholder art).
-  String? get _image => isEmpty ? null : imageUrl;
 
   Widget _placeholderImage() {
     return Stack(
@@ -1922,7 +1850,6 @@ class _StampCardState extends State<_StampCard> {
 
   @override
   Widget build(BuildContext context) {
-    final paper = isDark ? const Color(0xFFEAE8E3) : Palette.lightSurface;
     final frame = isDark ? Palette.surfaceLight : Palette.lightSurfaceAlt;
     final imagePlaceholder = isDark
         ? const Color(0xFFD8D6D1)
@@ -1931,234 +1858,40 @@ class _StampCardState extends State<_StampCard> {
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(6),
-            decoration: BoxDecoration(
-              color: frame,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: isDark ? Palette.subtle : Palette.lightBorder,
-                width: 0.8,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.08),
-                  blurRadius: 8,
-                  offset: const Offset(0, 4),
-                ),
-              ],
-            ),
-            child: ClipPath(
-              clipper: _PerforatedStampClipper(),
-              child: ColoredBox(
-                color: paper,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Container(
-                          width: double.infinity,
-                          decoration: BoxDecoration(
-                            color: imagePlaceholder,
-                            border: Border.all(
-                              color: Palette.darkText.withValues(alpha: 0.15),
-                              width: 0.7,
-                            ),
-                          ),
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              if (_image != null)
-                                _StampArtwork(
-                                  bytes: controller.stampImageBytesOf(
-                                    stamp!.region,
-                                  ),
-                                  placeholder: _placeholderImage,
-                                )
-                              else
-                                _placeholderImage(),
-                              if (!isEmpty)
-                                Positioned(
-                                  top: 8,
-                                  right: 8,
-                                  child: Container(
-                                    width: 30,
-                                    height: 30,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      border: Border.all(
-                                        color: index.isEven
-                                            ? Palette.orange
-                                            : Palette.darkText.withValues(
-                                                alpha: 0.35,
-                                              ),
-                                      ),
-                                    ),
-                                    child: Icon(
-                                      Icons.flight,
-                                      size: 15,
-                                      color: index.isEven
-                                          ? Palette.orange
-                                          : Palette.darkText.withValues(
-                                              alpha: 0.35,
-                                            ),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        isEmpty
-                            ? 'EMPTY STAMP'
-                            : (stamp!.city ?? stamp!.country).toUpperCase(),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Palette.darkText,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.4,
-                        ),
-                      ),
-                      if (!isEmpty)
-                        Text(
-                          'R:${(stamp!.region ?? "null")} '
-                          '${_image == null ? "NOURL" : (controller.stampImageBytesOf(stamp!.region) == null ? "NOBYTES" : "OK ${controller.stampImageBytesOf(stamp!.region)!.length}")}',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Palette.orange,
-                            fontSize: 7,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      const SizedBox(height: 3),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              isEmpty
-                                  ? '--'
-                                  : (stamp!.region != null
-                                          ? '${stamp!.region}, ${stamp!.country}'
-                                          : stamp!.country)
-                                      .toUpperCase(),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: Palette.darkText.withValues(alpha: 0.55),
-                                fontSize: 9,
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: 0.4,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 3),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              isEmpty
-                                  ? '--.--.----'
-                                  : _formatDate(stamp!.capturedAt),
-                              style: TextStyle(
-                                color: Palette.darkText.withValues(alpha: 0.55),
-                                fontSize: 10,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                          Text(
-                            (index + 1).toString().padLeft(2, '0'),
-                            style: TextStyle(
-                              color: index == 0
-                                  ? Palette.orange
-                                  : Palette.darkText.withValues(alpha: 0.4),
-                              fontSize: 9,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+      child: Container(
+        decoration: BoxDecoration(
+          color: frame,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: isDark ? Palette.subtle : Palette.lightBorder,
+            width: 0.8,
           ),
-          if (!isEmpty && stamp!.threadCount > 0)
-            Positioned(
-              bottom: -8,
-              left: -8,
-              child: Container(
-                width: 26,
-                height: 26,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: Palette.orange,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: frame, width: 2),
-                ),
-                child: Text(
-                  '${stamp!.threadCount}',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                    height: 1,
-                  ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.08),
+              blurRadius: 8,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: isEmpty
+            ? ColoredBox(
+                color: imagePlaceholder,
+                child: _placeholderImage(),
+              )
+            : _StampArtwork(
+                region: stamp!.region,
+                city: stamp!.city,
+                controller: controller,
+                placeholder: () => ColoredBox(
+                  color: imagePlaceholder,
+                  child: _placeholderImage(),
                 ),
               ),
-            ),
-        ],
       ),
     );
   }
-
-  String _formatDate(DateTime date) =>
-      '${date.day.toString().padLeft(2, '0')}.'
-      '${date.month.toString().padLeft(2, '0')}.'
-      '${date.year}';
-}
-
-class _PerforatedStampClipper extends CustomClipper<Path> {
-  static const double notchRadius = 2.6;
-  static const double spacing = 10;
-
-  @override
-  Path getClip(Size size) {
-    final path = Path()..addRect(Offset.zero & size);
-    for (double x = spacing / 2; x < size.width; x += spacing) {
-      path.addOval(Rect.fromCircle(center: Offset(x, 0), radius: notchRadius));
-      path.addOval(
-        Rect.fromCircle(center: Offset(x, size.height), radius: notchRadius),
-      );
-    }
-    for (double y = spacing / 2; y < size.height; y += spacing) {
-      path.addOval(Rect.fromCircle(center: Offset(0, y), radius: notchRadius));
-      path.addOval(
-        Rect.fromCircle(center: Offset(size.width, y), radius: notchRadius),
-      );
-    }
-    return Path.combine(
-      PathOperation.difference,
-      Path()..addRect(Offset.zero & size),
-      path..fillType = PathFillType.evenOdd,
-    );
-  }
-
-  @override
-  bool shouldReclip(covariant CustomClipper<Path> oldClipper) => false;
 }
 
 class _PlaceholderImagePainter extends CustomPainter {
@@ -2183,19 +1916,49 @@ class _PlaceholderImagePainter extends CustomPainter {
 }
 
 class _StampArtwork extends StatelessWidget {
-  const _StampArtwork({required this.bytes, required this.placeholder});
+  const _StampArtwork({
+    required this.region,
+    required this.controller,
+    required this.placeholder,
+    this.city,
+  });
 
-  final Uint8List? bytes;
+  final String? region;
+  final String? city;
+  final StampController controller;
   final Widget Function() placeholder;
 
   @override
   Widget build(BuildContext context) {
-    if (bytes == null || bytes!.isEmpty) return placeholder();
-    return Image.memory(
-      bytes!,
-      fit: BoxFit.cover,
-      gaplessPlayback: true,
-      errorBuilder: (context, error, stack) => placeholder(),
+    return FutureBuilder<Uint8List?>(
+      future: controller.stampArtworkBytes(region),
+      builder: (context, snapshot) {
+        if (snapshot.hasData && snapshot.data != null) {
+          return Image.memory(
+            snapshot.data!,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            errorBuilder: (context, error, stack) => placeholder(),
+          );
+        }
+        if (city != null && city!.isNotEmpty && city != region) {
+          return FutureBuilder<Uint8List?>(
+            future: controller.stampArtworkBytes(city),
+            builder: (context, citySnapshot) {
+              if (citySnapshot.hasData && citySnapshot.data != null) {
+                return Image.memory(
+                  citySnapshot.data!,
+                  fit: BoxFit.cover,
+                  gaplessPlayback: true,
+                  errorBuilder: (context, error, stack) => placeholder(),
+                );
+              }
+              return placeholder();
+            },
+          );
+        }
+        return placeholder();
+      },
     );
   }
 }

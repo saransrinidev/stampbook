@@ -25,3 +25,11 @@ using (true);
 insert into storage.buckets (id, name, public)
 values ('stamp-images', 'stamp-images', true)
 on conflict (id) do update set public = true;
+
+-- Allow the app's anon key to create signed URLs for the artwork, mirroring the
+-- thread-photos bucket policies. Not required for public URLs, but needed if
+-- the app ever switches to signed URL access.
+drop policy if exists "stamp_images_public_select" on storage.objects;
+create policy "stamp_images_public_select"
+on storage.objects for select
+using (bucket_id = 'stamp-images');

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' as sb;
@@ -23,7 +24,7 @@ class StampController extends ChangeNotifier {
   final CacheService _cache;
   final List<Stamp> _stamps = [];
   final Map<String, String> _stampImageUrls = {};
-  final Map<String, Uint8List> _stampImageBytes = {};
+  final Map<String, String> _stampImagePaths = {};
   bool _isCapturing = false;
   String? _userId;
   String? _stampImageError;
@@ -40,29 +41,77 @@ class StampController extends ChangeNotifier {
   /// Last error from loading regional stamp artwork, if any.
   String? get stampImageError => _stampImageError;
 
-  /// Cached artwork bytes for a region, or null when not yet loaded.
-  /// The bytes are fetched eagerly by [_loadStampImages] and the controller
-  /// notifies listeners afterwards, so cards can render them synchronously.
-  Uint8List? stampImageBytesOf(String? region) =>
-      region == null ? null : _stampImageBytes[region];
+  static String _normalizeRegionName(String name) =>
+      name.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
 
-  /// Case-insensitive lookup of the stamp artwork URL for a region.
+  /// Case-insensitive & substring-tolerant lookup of the stamp artwork URL for a region.
   String? imageUrlForRegion(String? region) {
-    if (region == null || region.isEmpty) {
-      debugPrint('imageUrlForRegion: region is null/empty');
-      return null;
-    }
+    if (region == null || region.isEmpty) return null;
     final exact = _stampImageUrls[region];
     if (exact != null) return exact;
-    final normalized = region.trim().toLowerCase();
+    final norm = _normalizeRegionName(region);
     for (final entry in _stampImageUrls.entries) {
-      if (entry.key.trim().toLowerCase() == normalized) return entry.value;
+      final keyNorm = _normalizeRegionName(entry.key);
+      if (keyNorm == norm || keyNorm.contains(norm) || norm.contains(keyNorm)) {
+        return entry.value;
+      }
     }
-    debugPrint(
-      'imageUrlForRegion: NO MATCH for "$region". Map has: '
-      '${_stampImageUrls.keys.toList()}',
-    );
     return null;
+  }
+
+  /// Storage path for a region's artwork, used as the `cacheKey` so cached
+  /// image bytes are keyed by path like thread photos.
+  String? stampImageCacheKey(String? region) {
+    if (region == null || region.isEmpty) return null;
+    final exact = _stampImagePaths[region];
+    if (exact != null) return exact;
+    final norm = _normalizeRegionName(region);
+    for (final entry in _stampImagePaths.entries) {
+      final keyNorm = _normalizeRegionName(entry.key);
+      if (keyNorm == norm || keyNorm.contains(norm) || norm.contains(keyNorm)) {
+        return entry.value;
+      }
+    }
+    return null;
+  }
+
+  final Map<String, Uint8List> _stampArtworkBytes = {};
+
+  /// Downloads a region's artwork as raw bytes via a plain HttpClient. This is
+  /// the exact mechanism proven to render on-device (the debug banner used it):
+  /// the bucket is public, so a signed URL is unnecessary. Bytes are cached in
+  /// memory so the card only fetches once.
+  Future<Uint8List?> stampArtworkBytes(String? region) async {
+    final path = stampImageCacheKey(region);
+    if (path == null || path.isEmpty) return null;
+    final cached = _stampArtworkBytes[path];
+    if (cached != null) return cached;
+    final url = imageUrlForRegion(region);
+    if (url == null || url.isEmpty) return null;
+    try {
+      final client = HttpClient();
+      try {
+        final req = await client.getUrl(Uri.parse(url));
+        final res = await req.close();
+        if (res.statusCode != 200) {
+          debugPrint('stampArtworkBytes: HTTP ${res.statusCode} for $url');
+          return null;
+        }
+        final data = <int>[];
+        await for (final chunk in res) {
+          data.addAll(chunk);
+        }
+        final bytes = Uint8List.fromList(data);
+        _stampArtworkBytes[path] = bytes;
+        debugPrint('stampArtworkBytes: cached $region ($path, ${bytes.length} bytes)');
+        return bytes;
+      } finally {
+        client.close();
+      }
+    } catch (error) {
+      debugPrint('stampArtworkBytes: network error for $region: $error');
+      return null;
+    }
   }
 
   Future<void> refresh() => loadForUser(_userId);
@@ -94,75 +143,60 @@ class StampController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Loads the regional stamp artwork map (region → public storage URL) from
-  /// the public `stamp_images` table, then eagerly downloads and caches the
-  /// artwork bytes so cards can render them without `Image.network`. Failures
-  /// keep the previous map and clear the byte cache.
+  /// Loads the regional stamp artwork map from the public `stamp_images` table.
+  /// The `stamp-images` bucket is public, so cards render the artwork straight
+  /// from its public storage URL via `CachedNetworkImage` (same widget as
+  /// thread photos). Failures keep the previous map.
   Future<void> _loadStampImages() async {
     _stampImageError = null;
     try {
       final data = await _db.from('stamp_images').select('region, storage_path');
-      final map = <String, String>{};
-      for (final row in (data as List? ?? const [])) {
+      final rows = data as List? ?? const [];
+      final pathMap = <String, String>{}; // region → storage_path
+      for (final row in rows) {
         final entry = Map<String, dynamic>.from(row as Map);
         final region = entry['region']?.toString();
         final path = entry['storage_path']?.toString();
         if (region == null || region.isEmpty || path == null || path.isEmpty) {
           continue;
         }
-        map[region] = _db.storage.from('stamp-images').getPublicUrl(path);
+        pathMap[region] = path;
+      }
+      _stampImagePaths
+        ..clear()
+        ..addAll(pathMap);
+      final map = <String, String>{};
+      for (final entry in pathMap.entries) {
+        map[entry.key] =
+            _db.storage.from('stamp-images').getPublicUrl(entry.value);
       }
       _stampImageUrls
         ..clear()
         ..addAll(map);
-      _stampImageBytes.clear();
-      debugPrint('Loaded ${map.length} regional stamp image(s): $map');
-      for (final entry in map.entries) {
-        final bytes = await _fetchBytes(entry.value);
-        if (bytes != null) {
-          _stampImageBytes[entry.key] = bytes;
-          debugPrint(
-            'Cached ${entry.key} artwork (${bytes.length} bytes)',
-          );
-        } else {
-          debugPrint('Could not fetch artwork for ${entry.key}');
-        }
-      }
+      debugPrint('Loaded ${map.length} regional stamp image(s): ${map.keys.toList()}');
     } catch (error) {
       _stampImageError = error.toString();
       debugPrint('Could not load stamp images: $error');
     }
   }
 
-  Future<Uint8List?> _fetchBytes(String url) async {
-    try {
-      final client = HttpClient();
-      try {
-        final req = await client.getUrl(Uri.parse(url));
-        final res = await req.close();
-        if (res.statusCode != 200) return null;
-        final data = <int>[];
-        await for (final chunk in res) {
-          data.addAll(chunk);
-        }
-        return Uint8List.fromList(data);
-      } finally {
-        client.close();
-      }
-    } catch (error) {
-      debugPrint('Could not fetch bytes for $url: $error');
-      return null;
-    }
+  /// Reloads the stamp image artwork from Supabase (e.g. after a new image is
+  /// uploaded via the admin website) and notifies listeners so the grid
+  /// repaints immediately. Safe to call at any time.
+  Future<void> reloadStampImages() async {
+    await _loadStampImages();
+    notifyListeners();
   }
 
   /// Clears every cached entry. Called when the user signs out.
   Future<void> clearCache() => _cache.clearAll();
 
   /// Captures the current location. If the user already owns a stamp for that
-  /// country, the existing stamp is returned (isRevisit = true) instead of
-  /// creating a duplicate. Every capture adds a new thread to the stamp.
+  /// region, the existing stamp is returned (isRevisit = true) instead of
+  /// creating a duplicate, and the memory is stored as a new thread with its
+  /// timestamp. A different region always creates a separate new stamp.
   ///
-  /// Throws [AlreadyStampedTodayException] when the same country was already
+  /// Throws [AlreadyStampedTodayException] when the same region was already
   /// stamped earlier today.
   Future<({Stamp stamp, bool isRevisit})> captureStamp() async {
     _isCapturing = true;
@@ -172,7 +206,7 @@ class StampController extends ChangeNotifier {
       if (_userId == null) {
         throw StateError('Not signed in');
       }
-      final existing = await _findStamp(located.country);
+      final existing = await _findStamp(located.region ?? located.country);
       if (existing != null) {
         final latestVisit = await _latestVisitDate(existing);
         if (latestVisit != null && _isSameDay(latestVisit, DateTime.now())) {
@@ -530,9 +564,11 @@ class StampController extends ChangeNotifier {
     });
   }
 
-  Future<Stamp?> _findStamp(String country) async {
+  /// Finds the user's existing stamp for a region (falls back to country when
+  /// no region was recorded), or null.
+  Future<Stamp?> _findStamp(String region) async {
     final data = await _db.rpc('find_stamp', params: {
-      'p_country': country,
+      'p_region': region,
     });
     if (data == null) return null;
     final map = Map<String, dynamic>.from(data);

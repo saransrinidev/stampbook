@@ -417,10 +417,14 @@ begin
   return v_result;
 end $$;
 
--- Returns an existing stamp for the current user + country (case-insensitive),
--- or null. Returns jsonb so a missing stamp is reliably JSON null (a NULL
--- composite type can be serialized as "{}" by PostgREST).
-create or replace function public.find_stamp(p_country text)
+-- Returns an existing stamp for the current user + region (case-insensitive),
+-- or null. Regions are the dedup key: a capture in the same region merges into
+-- the existing stamp as a thread; a different region creates a new stamp.
+-- Falls back to matching country when a stamp has no region recorded.
+-- Returns jsonb so a missing stamp is reliably JSON null (a NULL composite type
+-- can be serialized as "{}" by PostgREST).
+drop function if exists public.find_stamp(text);
+create or replace function public.find_stamp(p_region text)
 returns jsonb
 language plpgsql security definer
 as $$
@@ -430,7 +434,7 @@ begin
     raise exception 'Not authenticated';
   end if;
   select * into v_stamp from public.stamps
-    where user_id = auth.uid() and lower(country) = lower(p_country)
+    where user_id = auth.uid() and lower(coalesce(region, country)) = lower(p_region)
     limit 1;
   if v_stamp.id is null then
     return null;

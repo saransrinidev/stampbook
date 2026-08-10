@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -209,7 +211,12 @@ class _StampDetailScreenState extends State<StampDetailScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(24, 18, 24, 36),
           children: [
-            _HeroStamp(stamp: stamp, isDark: isDark, threadCount: _threadCount),
+            _HeroStamp(
+              stamp: stamp,
+              isDark: isDark,
+              threadCount: _threadCount,
+              controller: widget.controller,
+            ),
             const SizedBox(height: 28),
             Text(
               stamp.locationName.toUpperCase(),
@@ -796,11 +803,13 @@ class _HeroStamp extends StatelessWidget {
     required this.stamp,
     required this.isDark,
     required this.threadCount,
+    required this.controller,
   });
 
   final Stamp stamp;
   final bool isDark;
   final int threadCount;
+  final StampController controller;
 
   @override
   Widget build(BuildContext context) {
@@ -812,65 +821,76 @@ class _HeroStamp extends StatelessWidget {
           color: isDark ? Palette.surfaceLight : Palette.lightSurfaceAlt,
           borderRadius: BorderRadius.circular(18),
         ),
-        child: Container(
-          decoration: BoxDecoration(
-            color: const Color(0xFFE7E5DF),
-            border: Border.all(color: Palette.darkText.withValues(alpha: 0.15)),
-          ),
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              Icon(Icons.public, color: Palette.darkText.withValues(alpha: 0.22), size: 84),
-              Positioned(
-                top: 18,
-                right: 18,
-                child: Container(
-                  width: 54,
-                  height: 54,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Palette.orange, width: 1.5),
-                  ),
-                  child: const Icon(Icons.flight, color: Palette.orange),
-                ),
-              ),
-              Positioned(
-                left: 18,
-                bottom: 18,
-                child: Text(
-                  stamp.countryCode ?? 'SB',
-                  style: const TextStyle(
-                    color: Palette.orange,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 3,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: Container(
+            decoration: BoxDecoration(
+              color: const Color(0xFFE7E5DF),
+              border: Border.all(color: Palette.darkText.withValues(alpha: 0.15)),
+            ),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                _StampHeroArtwork(
+                  region: stamp.region,
+                  controller: controller,
+                  fallback: Icon(
+                    Icons.public,
+                    color: Palette.darkText.withValues(alpha: 0.22),
+                    size: 84,
                   ),
                 ),
-              ),
-              if (threadCount > 0)
                 Positioned(
-                  top: 12,
-                  left: 12,
+                  top: 18,
+                  right: 18,
                   child: Container(
-                    width: 38,
-                    height: 38,
-                    alignment: Alignment.center,
+                    width: 54,
+                    height: 54,
                     decoration: BoxDecoration(
-                      color: Palette.orange,
                       shape: BoxShape.circle,
+                      border: Border.all(color: Palette.orange, width: 1.5),
                     ),
-                    child: Text(
-                      threadCount.toString(),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w900,
-                        height: 1,
+                    child: const Icon(Icons.flight, color: Palette.orange),
+                  ),
+                ),
+                Positioned(
+                  left: 18,
+                  bottom: 18,
+                  child: Text(
+                    stamp.countryCode ?? 'SB',
+                    style: const TextStyle(
+                      color: Palette.orange,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 3,
+                    ),
+                  ),
+                ),
+                if (threadCount > 0)
+                  Positioned(
+                    top: 12,
+                    left: 12,
+                    child: Container(
+                      width: 38,
+                      height: 38,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: Palette.orange,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Text(
+                        threadCount.toString(),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w900,
+                          height: 1,
+                        ),
                       ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -925,4 +945,35 @@ class _FactRow extends StatelessWidget {
           if (showDivider) Divider(height: 1, indent: 16, endIndent: 16, color: muted.withValues(alpha: 0.2)),
         ],
       );
+}
+
+class _StampHeroArtwork extends StatelessWidget {
+  const _StampHeroArtwork({
+    required this.region,
+    required this.controller,
+    required this.fallback,
+  });
+
+  final String? region;
+  final StampController controller;
+  final Widget fallback;
+
+  @override
+  Widget build(BuildContext context) {
+    if (region == null || region!.isEmpty) return Center(child: fallback);
+    return FutureBuilder<Uint8List?>(
+      future: controller.stampArtworkBytes(region),
+      builder: (context, snapshot) {
+        if (snapshot.hasData && snapshot.data != null) {
+          return Image.memory(
+            snapshot.data!,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            errorBuilder: (context, error, stack) => Center(child: fallback),
+          );
+        }
+        return Center(child: fallback);
+      },
+    );
+  }
 }
